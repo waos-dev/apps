@@ -32,6 +32,11 @@ it:
       "version": "0.5.0",
       "package": "dev.waos.inspector/0.5.0/dev.waos.inspector-0.5.0.wapk",
       "sha256": "<the package file's SHA-256, 64 hex digits>",
+      "summary": "See what each app has used, and what it is doing now",
+      "description": "Each app's last seven days, and what it is doing now.",
+      "category": "developer-tools",
+      "publisher": "WaOS",
+      "released": "2026-11-27",
       "icon": "dev.waos.inspector/0.5.0/dev.waos.inspector-0.5.0.png",
       "screenshots": ["dev.waos.inspector/0.5.0/dev.waos.inspector-0.5.0-1.png"]
     }
@@ -55,13 +60,16 @@ On each run, for each app in `catalog.toml`, `collect.py`:
    refuses it unless it is signed with the key `catalog.toml` names, and checks the package is the
    id and version the source said;
 4. copies it to R2 at `.well-known/waos/<id>/<version>/<file>`, and beside it the icon and
-   screenshots its source lists for that version. A file there is never changed.
+   screenshots its source lists for that version. A file there is never changed. The text its
+   source lists, its summary, description, category, publisher and release day, is listed as the
+   source says it, and left out where the source leaves it out.
 
 Then it writes the catalog's `index.json`, listing each app's latest collected version, last of
 all. An app whose source has no release yet, or does not list it, is skipped. A package that fails
 a check keeps the app at its current listing and fails the run, so someone looks. A picture its
 source lists but does not serve as a PNG, from the index's own server, is reported, and the app
-listed without it; once the source serves it, the next run adds it, the package untouched. When nothing is
+listed without it; once the source serves it, the next run adds it, the package untouched, as it
+does text the source says of a version the catalog lists already. When nothing is
 new, the run stops after reading the sources, before it installs `waos`.
 
 ## Getting an app listed
