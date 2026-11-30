@@ -14,6 +14,11 @@ next run, its package untouched. A picture is copied only from the server of its
 as WaOS reads one, as a PNG, which a store's pictures are; one that is not is reported, and the
 app listed without it.
 
+What a store shows of the app in words, its summary, description, category, publisher and the day
+it was released, is listed as its source's index says it for that version, and left out where the
+source leaves it out; a version the catalog lists already gets it on the next run, as its pictures.
+A field that is not text is reported and left out, since WaOS would not read an index with it.
+
 All of it is kept in the bucket's .well-known/waos/ folder, where WaOS reads a website that is a
 source: the catalog is added to WaOS by its address alone, list.waos.app.
 
@@ -53,6 +58,9 @@ INDEX_CACHE = "public, max-age=300"
 # A package or a picture, which is never changed once copied.
 IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# The fields of an index's listing that say what a store shows of an app in words, as WaOS's
+# index type (waos-package's ListedProgram) reads them.
+TEXT_FIELDS = ("summary", "description", "category", "publisher", "released")
 
 HEX_KEY = re.compile(r"[0-9a-f]{64}")
 SEMVER = re.compile(
@@ -89,7 +97,8 @@ class App:
 
 @dataclass(frozen=True)
 class Offered:
-    """An app's latest version, as its source's index lists it, with the URLs of its pictures."""
+    """An app's latest version, as its source's index lists it, with the URLs of its pictures and
+    its text fields."""
 
     name: str
     version: str
@@ -97,6 +106,7 @@ class Offered:
     url: str
     icon: str | None
     screenshots: tuple[str, ...]
+    text: dict[str, str]
 
     @property
     def file_name(self):
@@ -192,12 +202,20 @@ def find_new(apps, listed):
         if not current or precedence(offered.version) > precedence(current):
             print(f"{app.id}: {offered.version} is new (listed: {current or 'none'})")
             new[app.id] = offered
+        elif offered.version == current and text_of(listing) != offered.text:
+            print(f"{app.id}: {current}, its source says other text of it than the catalog lists")
+            new[app.id] = offered
         elif offered.version == current and serves_a_picture_not_listed(app, listing, offered):
             print(f"{app.id}: {current}, its source serves a picture the catalog does not list")
             new[app.id] = offered
         else:
             print(f"{app.id}: {current}, up to date")
     return new
+
+
+def text_of(listing):
+    """The text fields `listing` has."""
+    return {field: listing[field] for field in TEXT_FIELDS if field in listing}
 
 
 def serves_a_picture_not_listed(app, listing, offered):
@@ -239,12 +257,26 @@ def latest_offered(app):
             icon=picture_url(app, index_url, icon) if icon else None,
             screenshots=tuple(filter(None, (picture_url(app, index_url, screenshot)
                                             for screenshot in latest.get("screenshots", [])))),
+            text=text_offered(app, latest),
         )
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise Skipped(f"{index_url} is not an index of programs: {error!r}")
     if not HEX_KEY.fullmatch(offered.sha256) or not FILE_NAME.fullmatch(offered.file_name):
         raise Skipped(f"{index_url} lists a package this cannot name: {latest}")
     return offered
+
+
+def text_offered(app, entry):
+    """The text fields a source's index lists in `entry`, as it lists them; one that is not text
+    is reported, and left out, since WaOS would not read the catalog's index with it."""
+    text = {}
+    for field in TEXT_FIELDS:
+        value = entry.get(field)
+        if isinstance(value, str):
+            text[field] = value
+        elif value is not None:
+            print(f"{app.id}: its {field} left out, it is not text: {value!r}", file=sys.stderr)
+    return text
 
 
 def picture_url(app, index_url, picture):
@@ -313,12 +345,12 @@ def collect_all(apps, new, listed, store, waos):
 def collect(app, offered, listing, store, waos):
     """Collects what the catalog lacks of `offered`: its package, unless `listing`, the catalog's
     listing now, is of that version already, and its pictures; its listing in the catalog's
-    index."""
+    index, with the text its source lists."""
     if listing and listing["version"] == offered.version:
         package = {field: listing[field] for field in ("id", "name", "version", "package", "sha256")}
     else:
         package = collect_package(app, offered, store, waos)
-    return package | copy_pictures(app, offered, store)
+    return package | offered.text | copy_pictures(app, offered, store)
 
 
 def collect_package(app, offered, store, waos):
