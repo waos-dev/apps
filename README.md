@@ -31,13 +31,16 @@ it:
       "name": "Inspector",
       "version": "0.5.0",
       "package": "dev.waos.inspector/0.5.0/dev.waos.inspector-0.5.0.wapk",
-      "sha256": "<the package file's SHA-256, 64 hex digits>"
+      "sha256": "<the package file's SHA-256, 64 hex digits>",
+      "icon": "dev.waos.inspector/0.5.0/dev.waos.inspector-0.5.0.png",
+      "screenshots": ["dev.waos.inspector/0.5.0/dev.waos.inspector-0.5.0-1.png"]
     }
   ]
 }
 ```
 
-`package` is found relative to the index's URL. A website is a source by its address alone: WaOS
+`package`, `icon` and `screenshots` are found relative to the index's URL. WaOS reads a picture
+only from the index's own server, so the catalog keeps a copy of each it lists. A website is a source by its address alone: WaOS
 reads `list.waos.app` at `https://list.waos.app/.well-known/waos/index.json`, the folder where a
 site says what it offers one kind of client (RFC 8615), so the catalog keeps everything it serves
 there. A source named `github.com/<owner>/<repo>` is read from that repository's latest release,
@@ -51,12 +54,14 @@ On each run, for each app in `catalog.toml`, `collect.py`:
 3. runs `waos package verify <file> --publisher <key>`, which opens the package as WaOS does and
    refuses it unless it is signed with the key `catalog.toml` names, and checks the package is the
    id and version the source said;
-4. copies it to R2 at `.well-known/waos/<id>/<version>/<file>`. A package there is never
-   changed.
+4. copies it to R2 at `.well-known/waos/<id>/<version>/<file>`, and beside it the icon and
+   screenshots its source lists for that version. A file there is never changed.
 
 Then it writes the catalog's `index.json`, listing each app's latest collected version, last of
 all. An app whose source has no release yet, or does not list it, is skipped. A package that fails
-a check keeps the app at its current listing and fails the run, so someone looks. When nothing is
+a check keeps the app at its current listing and fails the run, so someone looks. A picture its
+source lists but does not serve as a PNG, from the index's own server, is reported, and the app
+listed without it; once the source serves it, the next run adds it, the package untouched. When nothing is
 new, the run stops after reading the sources, before it installs `waos`.
 
 ## Getting an app listed
