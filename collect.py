@@ -7,6 +7,13 @@ catalog lists is downloaded, checked against the SHA-256 its source lists, verif
 <id>/<version>/<file>, never to be changed. The catalog's index.json, listing each app's latest
 collected version, is written last.
 
+The icon and screenshots a source lists for that version are copied beside its package the same
+way, and listed in the catalog's index, since WaOS reads a source's pictures only from its own
+server. A version the catalog lists already, lacking a picture its source lists, gets it on the
+next run, its package untouched. A picture is copied only from the server of its source's index,
+as WaOS reads one, as a PNG, which a store's pictures are; one that is not is reported, and the
+app listed without it.
+
 All of it is kept in the bucket's .well-known/waos/ folder, where WaOS reads a website that is a
 source: the catalog is added to WaOS by its address alone, list.waos.app.
 
@@ -43,7 +50,9 @@ SERVED_AT = "https://list.waos.app/"
 SITE_FOLDER = ".well-known/waos/"
 INDEX = "index.json"
 INDEX_CACHE = "public, max-age=300"
-PACKAGE_CACHE = "public, max-age=31536000, immutable"
+# A package or a picture, which is never changed once copied.
+IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 HEX_KEY = re.compile(r"[0-9a-f]{64}")
 SEMVER = re.compile(
@@ -58,6 +67,11 @@ class Skipped(Exception):
 
 class Refused(Exception):
     """A package that failed a check, and is not collected."""
+
+
+class LeftOut(Exception):
+    """A picture not copied, which its source does not serve as a PNG: the app is listed without
+    it."""
 
 
 @dataclass(frozen=True)
@@ -75,16 +89,22 @@ class App:
 
 @dataclass(frozen=True)
 class Offered:
-    """An app's latest version, as its source's index lists it."""
+    """An app's latest version, as its source's index lists it, with the URLs of its pictures."""
 
     name: str
     version: str
     sha256: str
     url: str
+    icon: str | None
+    screenshots: tuple[str, ...]
 
     @property
     def file_name(self):
-        return unquote(PurePosixPath(urlparse(self.url).path).name)
+        return file_name_of(self.url)
+
+    @property
+    def pictures(self):
+        return ([self.icon] if self.icon else []) + list(self.screenshots)
 
 
 def main():
@@ -93,7 +113,7 @@ def main():
     apps = read_catalog(arguments.catalog)
     listed = {program["id"]: program for program in read_index(store)}
 
-    new = find_new_versions(apps, listed)
+    new = find_new(apps, listed)
     kept = [listed[app.id] for app in apps if app.id in listed]
     changed = bool(new) or kept != list(listed.values())
     if arguments.check:
@@ -103,7 +123,7 @@ def main():
         print("Nothing new.")
         return 0
 
-    collected, refused = collect_all(apps, new, store, arguments.waos)
+    collected, refused = collect_all(apps, new, listed, store, arguments.waos)
     listings = [collected.get(app.id) or listed.get(app.id) for app in apps]
     listings = [listing for listing in listings if listing]
     if listings != list(listed.values()):
@@ -157,22 +177,46 @@ def tell_the_workflow(changed):
 # Each app's source.
 
 
-def find_new_versions(apps, listed):
-    """Each app whose source offers a version newer than the catalog lists, with that version."""
+def find_new(apps, listed):
+    """Each app whose source offers what the catalog lacks, with what its source offers: a version
+    newer than the catalog lists, or a picture of the version it lists."""
     new = {}
     for app in apps:
-        current = listed.get(app.id, {}).get("version")
+        listing = listed.get(app.id, {})
+        current = listing.get("version")
         try:
             offered = latest_offered(app)
         except Skipped as reason:
             print(f"{app.id}: skipped, {reason}")
             continue
-        if current and precedence(offered.version) <= precedence(current):
-            print(f"{app.id}: {current}, up to date")
-        else:
+        if not current or precedence(offered.version) > precedence(current):
             print(f"{app.id}: {offered.version} is new (listed: {current or 'none'})")
             new[app.id] = offered
+        elif offered.version == current and serves_a_picture_not_listed(app, listing, offered):
+            print(f"{app.id}: {current}, its source serves a picture the catalog does not list")
+            new[app.id] = offered
+        else:
+            print(f"{app.id}: {current}, up to date")
     return new
+
+
+def serves_a_picture_not_listed(app, listing, offered):
+    """Whether the source serves a picture `offered` lists and `listing` does not, the two told
+    apart by file name. Each it lists but does not serve is reported, so a run is not started
+    each hour for a picture that is not there."""
+    listed = [listing.get("icon"), *listing.get("screenshots", [])]
+    names = {PurePosixPath(picture).name for picture in listed if picture}
+    not_listed = [url for url in offered.pictures if file_name_of(url) not in names]
+    return any([is_served(app, url) for url in not_listed])
+
+
+def is_served(app, url):
+    try:
+        download_picture(url)
+    except LeftOut as reason:
+        print(f"{app.id}: {url} left out, {reason}", file=sys.stderr)
+        return False
+    return True
 
 
 def latest_offered(app):
@@ -188,15 +232,39 @@ def latest_offered(app):
         if not entries:
             raise Skipped(f"{app.source} does not list it")
         latest = max(entries, key=lambda entry: precedence(entry["version"]))
+        icon = latest.get("icon")
         offered = Offered(
             latest["name"], latest["version"], latest["sha256"].lower(),
             urljoin(index_url, latest["package"]),
+            icon=picture_url(app, index_url, icon) if icon else None,
+            screenshots=tuple(filter(None, (picture_url(app, index_url, screenshot)
+                                            for screenshot in latest.get("screenshots", [])))),
         )
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise Skipped(f"{index_url} is not an index of programs: {error!r}")
     if not HEX_KEY.fullmatch(offered.sha256) or not FILE_NAME.fullmatch(offered.file_name):
         raise Skipped(f"{index_url} lists a package this cannot name: {latest}")
     return offered
+
+
+def picture_url(app, index_url, picture):
+    """Where the picture a source's index lists as `picture` is, relative to the index's URL, as
+    WaOS reads it; None, reported, where WaOS would not read it, off the index's own server, or
+    the catalog could not keep it, by a name that is no PNG's file name."""
+    url = urljoin(index_url, picture)
+    if origin(url) != origin(index_url):
+        print(f"{app.id}: {url} left out, it is not on its source's own server", file=sys.stderr)
+        return None
+    name = file_name_of(url)
+    if not FILE_NAME.fullmatch(name) or not name.lower().endswith(".png"):
+        print(f"{app.id}: {url} left out, it is not named as a PNG", file=sys.stderr)
+        return None
+    return url
+
+
+def origin(url):
+    parsed = urlparse(url)
+    return parsed.scheme, parsed.netloc
 
 
 def index_url_of(source):
@@ -224,17 +292,17 @@ def precedence(version):
     return release, (0, *identifiers)
 
 
-# Collecting a package.
+# Collecting a package and its pictures.
 
 
-def collect_all(apps, new, store, waos):
-    """The catalog's listing of each new version collected, and the ids of those refused."""
+def collect_all(apps, new, listed, store, waos):
+    """The catalog's listing of each app collected, and the ids of those refused."""
     collected, refused = {}, []
     for app in apps:
         if app.id not in new:
             continue
         try:
-            collected[app.id] = collect(app, new[app.id], store, waos)
+            collected[app.id] = collect(app, new[app.id], listed.get(app.id), store, waos)
             print(f"{app.id}: {new[app.id].version} collected")
         except Refused as reason:
             print(f"{app.id}: {new[app.id].version} refused, {reason}", file=sys.stderr)
@@ -242,7 +310,18 @@ def collect_all(apps, new, store, waos):
     return collected, refused
 
 
-def collect(app, offered, store, waos):
+def collect(app, offered, listing, store, waos):
+    """Collects what the catalog lacks of `offered`: its package, unless `listing`, the catalog's
+    listing now, is of that version already, and its pictures; its listing in the catalog's
+    index."""
+    if listing and listing["version"] == offered.version:
+        package = {field: listing[field] for field in ("id", "name", "version", "package", "sha256")}
+    else:
+        package = collect_package(app, offered, store, waos)
+    return package | copy_pictures(app, offered, store)
+
+
+def collect_package(app, offered, store, waos):
     """Downloads, checks and copies one package; its listing in the catalog's index."""
     key = f"{app.id}/{offered.version}/{offered.file_name}"
     with tempfile.TemporaryDirectory() as folder:
@@ -258,6 +337,45 @@ def collect(app, offered, store, waos):
         "package": key,
         "sha256": offered.sha256,
     }
+
+
+def copy_pictures(app, offered, store):
+    """Copies the icon and screenshots `offered` lists beside its package; the fields that list
+    those copied, in the catalog's index."""
+    icon = offered.icon and copy_picture(app, offered.version, offered.icon, store)
+    screenshots = [copy_picture(app, offered.version, url, store) for url in offered.screenshots]
+    screenshots = [key for key in screenshots if key]
+    return ({"icon": icon} if icon else {}) | ({"screenshots": screenshots} if screenshots else {})
+
+
+def copy_picture(app, version, url, store):
+    """Copies the picture at `url` to the store, unless it is there already, and never changes one
+    that is; its key there, or None, reported, where its source does not serve it as a PNG."""
+    key = f"{app.id}/{version}/{file_name_of(url)}"
+    if store.read(key) is not None:
+        return key
+    try:
+        picture = download_picture(url)
+    except LeftOut as reason:
+        print(f"{app.id}: {url} left out, {reason}", file=sys.stderr)
+        return None
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / file_name_of(url)
+        file.write_bytes(picture)
+        store.put(key, file, "image/png", IMMUTABLE_CACHE)
+    return key
+
+
+def download_picture(url):
+    try:
+        picture = fetch(url)
+    except (URLError, OSError) as error:
+        raise LeftOut(f"it could not be downloaded: {error}")
+    if picture is None:
+        raise LeftOut("it is not found")
+    if not picture.startswith(PNG_SIGNATURE):
+        raise LeftOut("it is not a PNG")
+    return picture
 
 
 def download(url, file):
@@ -291,13 +409,17 @@ def copy_once(store, key, package, sha256):
     """Copies a package to the store, unless it is there already; never changes one that is."""
     existing = store.read(key)
     if existing is None:
-        store.put(key, package, "application/octet-stream", PACKAGE_CACHE)
+        store.put(key, package, "application/octet-stream", IMMUTABLE_CACHE)
     elif sha256_of(existing) != sha256:
         raise Refused(f"{key} is already in the bucket with other bytes, which are never changed")
 
 
 def sha256_of(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def file_name_of(url):
+    return unquote(PurePosixPath(urlparse(url).path).name)
 
 
 def fetch(url):
