@@ -17,6 +17,10 @@ id = "waos.app/hummingbird"
 source = "github.com/waos-dev/hummingbird"
 
 [[package]]
+id = "waos.app/cupertino-gallery"
+source = "github.com/waos-dev/waos"
+
+[[package]]
 id = "waos.app/brush"
 source = "github.com/waos-dev/waos"
 
