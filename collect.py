@@ -72,6 +72,7 @@ class Offered:
     version: str
     presentation: str
     commands: tuple[str, ...]
+    dependencies: tuple[str, ...]
     sha256: str
     size: int | None
     url: str
@@ -191,6 +192,8 @@ def metadata_changed(listing: dict, offered: Offered) -> bool:
         return True
     if tuple(listing.get("commands", ())) != offered.commands:
         return True
+    if tuple(listing.get("dependencies", ())) != offered.dependencies:
+        return True
     return False
 
 
@@ -234,6 +237,7 @@ def latest_offered(entry: CatalogEntry, cache: dict[str, dict | None]) -> Offere
         if presentation not in ("window", "terminal"):
             raise ValueError(f"invalid presentation {presentation!r}")
         commands = tuple(c for c in latest.get("commands", []) if isinstance(c, str))
+        dependencies = tuple(d for d in latest.get("dependencies", []) if isinstance(d, str))
         metadata = {
             k: v
             for k in OPTIONAL_STR_FIELDS
@@ -248,6 +252,7 @@ def latest_offered(entry: CatalogEntry, cache: dict[str, dict | None]) -> Offere
             version=latest["version"],
             presentation=presentation,
             commands=commands,
+            dependencies=dependencies,
             sha256=latest["sha256"].lower(),
             size=size if isinstance(size, int) and size >= 0 else None,
             url=urljoin(index_url, latest["package"]),
@@ -348,6 +353,8 @@ def collect_one(entry: CatalogEntry, offered: Offered, listing: dict | None, sto
     result["presentation"] = offered.presentation
     if offered.commands:
         result["commands"] = list(offered.commands)
+    if offered.dependencies:
+        result["dependencies"] = list(offered.dependencies)
     if icon_key:
         result["icon"] = icon_key
     result["package"] = pkg_key

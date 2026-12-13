@@ -25,6 +25,10 @@ id = "waos.app/brush"
 source = "github.com/waos-dev/waos"
 
 [[package]]
+id = "waos.app/coreutils"
+source = "github.com/waos-dev/waos"
+
+[[package]]
 id = "waos.app/ripgrep"
 source = "github.com/waos-dev/waos"
 
