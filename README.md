@@ -1,4 +1,4 @@
-# WaOS apps
+# WaOS index
 
 The official package catalog for [WaOS](https://github.com/waos-dev/waos), served at
 `https://list.waos.app/.well-known/waos/index.json`. WaOS pre-configures `list.waos.app` on first
@@ -6,7 +6,7 @@ run; users can install packages by short name (`waos install zed`, `waos install
 `waos install xh`) or remove/replace the source like any other.
 
 This repository builds nothing. Each package is built and released by its own repository (or
-`waos-dev/waos` for official CLI ports). An hourly workflow collects each listed package's latest
+`waos-dev/ports` for official ports). An hourly workflow collects each listed package's latest
 version, verifies its SHA-256 digest and internal `manifest.toml`, copies the immutable `.wapk` and
 icon PNG into Cloudflare R2 (`waos-list`), and publishes `.well-known/waos/index.json`.
 
